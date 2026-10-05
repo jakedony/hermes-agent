@@ -145,14 +145,21 @@ func (c Config) Validate() error {
 		errs = append(errs, errors.New("tokenFile is required"))
 	}
 	positive := map[string]int64{
-		"maxMessageBytes": c.MaxMessageBytes, "maxQuestionBytes": int64(c.MaxQuestionBytes),
-		"maxConnections": int64(c.MaxConnections), "maxSessions": int64(c.MaxSessions),
-		"maxConcurrentRequests": int64(c.MaxConcurrentRequests), "maxTurnsPerSession": int64(c.MaxTurnsPerSession),
-		"maxHistoryBytes": c.MaxHistoryBytes, "maxWorkerRecordBytes": int64(c.MaxWorkerRecordBytes),
-		"worker.maxIterations": int64(c.Worker.MaxIterations),
-		"requestTimeout": int64(c.RequestTimeout.Duration), "cancelGrace": int64(c.CancelGrace.Duration),
-		"idleSessionTimeout": int64(c.IdleSessionTimeout.Duration), "workerStartTimeout": int64(c.WorkerStartTimeout.Duration),
-		"workerStopGrace": int64(c.WorkerStopGrace.Duration), "shutdownTimeout": int64(c.ShutdownTimeout.Duration),
+		"maxMessageBytes":       c.MaxMessageBytes,
+		"maxQuestionBytes":      int64(c.MaxQuestionBytes),
+		"maxConnections":        int64(c.MaxConnections),
+		"maxSessions":           int64(c.MaxSessions),
+		"maxConcurrentRequests": int64(c.MaxConcurrentRequests),
+		"maxTurnsPerSession":    int64(c.MaxTurnsPerSession),
+		"maxHistoryBytes":       c.MaxHistoryBytes,
+		"maxWorkerRecordBytes":  int64(c.MaxWorkerRecordBytes),
+		"worker.maxIterations":  int64(c.Worker.MaxIterations),
+		"requestTimeout":        int64(c.RequestTimeout.Duration),
+		"cancelGrace":           int64(c.CancelGrace.Duration),
+		"idleSessionTimeout":    int64(c.IdleSessionTimeout.Duration),
+		"workerStartTimeout":    int64(c.WorkerStartTimeout.Duration),
+		"workerStopGrace":       int64(c.WorkerStopGrace.Duration),
+		"shutdownTimeout":       int64(c.ShutdownTimeout.Duration),
 	}
 	for name, v := range positive {
 		if v <= 0 {
