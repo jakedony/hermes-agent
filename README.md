@@ -1,14 +1,16 @@
-# Hermes WebSocket bridge (VM side)
+# hermes-bridge
 
-A small bridge that lets a future Windows application, a PDF reader with a conversation pane, talk
-to Hermes Agent running on a cloud Debian VM:
+A small WebSocket bridge that lets a future Windows application, a PDF reader with a conversation
+pane, talk to [Hermes Agent](https://github.com/NousResearch/hermes-agent) running on a cloud
+Debian VM. It lives outside the Hermes tree and drives an existing Hermes checkout, whose path
+the worker command names explicitly:
 
 ```
 Windows                         │ SSH tunnel │  Debian VM (everything binds to 127.0.0.1)
 bridge-client.exe / app ──ws──► localhost:8765 ═══► 127.0.0.1:8765  hermes-bridge (Go)
                                                          │ stdin/stdout NDJSON, one worker per session
                                                          ▼
-                                     scripts/run-in-hermes-env python3 worker/hermes_worker.py
+     <hermes-agent>/scripts/run-in-hermes-env python3 <hermes-bridge>/worker/hermes_worker.py
                                                          │ in-process
                                                          ▼
                                      run_agent.AIAgent  →  your configured provider (Hermes resolves auth)
@@ -17,11 +19,22 @@ bridge-client.exe / app ──ws──► localhost:8765 ═══► 127.0.0.1:
 - `server/`: the Go module. `cmd/hermes-bridge` is the server, `cmd/bridge-client` is the CLI test
   client (it also builds as a Windows `.exe`), and `internal/` holds the protocol, config, worker
   and bridge code.
-- `worker/hermes_worker.py`: the Python worker (stdlib only, plus the Hermes checkout).
+- `worker/hermes_worker.py`: the Python worker (stdlib only; it imports Hermes from the checkout
+  that `run-in-hermes-env` puts on `PYTHONPATH`).
 - `PROTOCOL.md`: the versioned client protocol and the internal worker protocol.
 - `bridge.example.json`: an example configuration with every default and no secrets.
 - `testing/`: a stub OpenAI-compatible model and a full-stack script (`run_stub_e2e.sh`).
-- Python worker tests live at `tests/apps/hermes_bridge/` (repository convention).
+- `tests/`: pytest tests for the worker; they import a real Hermes checkout named by
+  `HERMES_AGENT_DIR`.
+- `HERMES_REF`: the Hermes commit this bridge is tested against (CI checks it out).
+
+## Hermes compatibility
+
+The worker uses Hermes internals, not a public API: `run_agent.AIAgent`,
+`hermes_cli.config.load_config` and `hermes_cli.runtime_provider.resolve_runtime_with_fallback`.
+They can change between Hermes releases, so `HERMES_REF` pins the commit that CI tests against.
+When you update Hermes on the VM, run the worker tests and the stub end-to-end check against the
+new checkout before you restart the bridge, then bump `HERMES_REF`.
 
 ## Status
 
@@ -42,7 +55,7 @@ the live run proves the same path against a real provider.
 | OS | Ubuntu 24.04.4 LTS (Debian trixie/sid base). The commands are the same on Debian 12/13. |
 | Go | 1.22.2. The module needs Go ≥ 1.22; Debian 12's `golang` package (1.19) is too old, so use bookworm-backports or the go.dev tarball. |
 | Python | 3.14.7, the PM-managed interpreter `~/.hermes/tools/python-3.14.7+…/bin/python3` |
-| Hermes install | git checkout at `/workspace`, version `git.7157422 (2026.9.24)`, commit `7157422022ff`, install method `git` |
+| Hermes install | git checkout at `/workspace`, version `git.7157422 (2026.9.24)`, commit `7157422022ff` (= `HERMES_REF`), install method `git` |
 | Hermes Python environment | PM-managed (`pm/`, `uv.lock`). `hermes` runs `scripts/run-in-hermes-env python3 /workspace/hermes`, which sets `PYTHONPATH=/workspace:<PM venv site-packages>`. Do not `pip install` into it. |
 | Programmatic interface | `run_agent.AIAgent(...)`, then `.run_conversation(user_message, conversation_history=…, task_id=…) -> dict` (`final_response`, `messages`, `interrupted`, `failed`, …), plus `.interrupt()` and `.close()`. Verified against the installed code, not only the docs. |
 | Provider, model and auth loading | The worker resolves the route the way the gateway and `hermes -z` do: `model.default` from `config.yaml`, and `hermes_cli.runtime_provider.resolve_runtime_with_fallback` for provider, endpoint and credentials (API keys in `.env`, subscription/OAuth credentials and pools in `auth.json`, the fallback chain), all from `HERMES_HOME` (default `~/.hermes`). Hermes reads the credentials; the bridge never logs or forwards them. A bare `AIAgent()` is not enough: it sends no model id, which real endpoints reject (`HTTP 400: Missing model parameter`). |
@@ -79,9 +92,11 @@ No direct model API call bypasses Hermes anywhere in this project.
 ## Build and run on the VM
 
 ```bash
-cd /workspace/apps/hermes-bridge
+git clone https://github.com/jakedony/hermes-bridge.git && cd hermes-bridge
 (cd server && go build -o bin/ ./cmd/hermes-bridge ./cmd/bridge-client)
-cp bridge.example.json bridge.json        # adjust /workspace if Hermes lives elsewhere
+cp bridge.example.json bridge.json
+# edit worker.command: the absolute paths of <hermes-agent>/scripts/run-in-hermes-env and
+# of this checkout's worker/hermes_worker.py (the example uses /opt/hermes-agent, /opt/hermes-bridge)
 mkdir -p state
 server/bin/hermes-bridge -config bridge.json 2>>state/server.log &   # or run it in tmux/systemd
 curl -s http://127.0.0.1:8765/healthz      # "hermes":{"status":"ok"} once a provider is configured
@@ -101,8 +116,8 @@ stopped without a model call, and the result is reported as `ok`, `HERMES_NOT_CO
 ```ini
 # ~/.config/systemd/user/hermes-bridge.service
 [Service]
-WorkingDirectory=/workspace/apps/hermes-bridge
-ExecStart=/workspace/apps/hermes-bridge/server/bin/hermes-bridge -config bridge.json
+WorkingDirectory=/opt/hermes-bridge
+ExecStart=/opt/hermes-bridge/server/bin/hermes-bridge -config bridge.json
 KillSignal=SIGTERM
 TimeoutStopSec=30
 [Install]
@@ -115,15 +130,16 @@ the logs with `journalctl --user -u hermes-bridge`.
 ## Verify
 
 ```bash
-cd /workspace/apps/hermes-bridge
+export HERMES_AGENT_DIR=/opt/hermes-agent     # your Hermes checkout
 
 # 1. Go tests: transport, limits and failure paths against a MOCK worker (no Hermes, no model)
 (cd server && go test -race ./...)
 
-# 2. Python worker tests (repository runner; builds a disposable test venv once)
-cd /workspace && ~/.hermes/tools/python-*/bin/python3 -m pm.build_env --source . --out .venv --group dev --group test
-HERMES_PYTHON="$PWD/.venv/bin/python" scripts/run_tests.sh tests/apps/hermes_bridge/
-cd apps/hermes-bridge
+# 2. Python worker tests against the real Hermes code. They need an interpreter with Hermes's
+#    dependencies plus pytest; build a disposable one with Hermes's own environment builder:
+(cd "$HERMES_AGENT_DIR" && ~/.hermes/tools/python-*/bin/python3 -m pm.build_env \
+    --source . --out /tmp/hermes-test-venv --group dev --group test)
+/tmp/hermes-test-venv/bin/python -m pytest tests
 
 # 3. Full stack with the real worker and real Hermes, using a STUB model in a temp HERMES_HOME
 testing/run_stub_e2e.sh
@@ -153,10 +169,10 @@ interactive terminals and cannot forward ports.
 
 ```powershell
 # One-time: fetch the client and the token (the token is a credential; keep it private)
-scp user@vm.example.com:/workspace/apps/hermes-bridge/state/token "$env:USERPROFILE\.hermes-bridge-token"
+scp user@vm.example.com:/opt/hermes-bridge/state/token "$env:USERPROFILE\.hermes-bridge-token"
 icacls "$env:USERPROFILE\.hermes-bridge-token" /inheritance:r /grant:r "$($env:USERNAME):(R)"
 # Build bridge-client.exe on the VM:  cd server && GOOS=windows GOARCH=amd64 go build -o bin/bridge-client.exe ./cmd/bridge-client
-scp user@vm.example.com:/workspace/apps/hermes-bridge/server/bin/bridge-client.exe .
+scp user@vm.example.com:/opt/hermes-bridge/server/bin/bridge-client.exe .
 
 # Tunnel (keep this window open; Ctrl-C closes it)
 ssh -N -o ExitOnForwardFailure=yes -o ServerAliveInterval=30 -L 8765:127.0.0.1:8765 user@vm.example.com
@@ -256,6 +272,8 @@ end-to-end run greps the server log for the questions, answers and token as a re
 - Streamed deltas are a draft, not a guarantee: after a provider retry inside Hermes they can
   differ from the final `answer`, which clients must treat as authoritative (`PROTOCOL.md` §1.4).
   Reasoning ("thinking") text is not streamed.
+- The worker depends on Hermes internals (see Hermes compatibility); a Hermes update can break
+  it until the bridge is adjusted.
 - No document context (`UNSUPPORTED_CONTEXT`), and no tools.
 - One static token, no rotation endpoint (to rotate: delete `state/token` and restart), and no
   TLS (the SSH tunnel provides transport security).

@@ -25,9 +25,9 @@
 
   "worker": {
     "command": [
-      "/workspace/scripts/run-in-hermes-env",
+      "/opt/hermes-agent/scripts/run-in-hermes-env",
       "python3",
-      "/workspace/apps/hermes-bridge/worker/hermes_worker.py"
+      "/opt/hermes-bridge/worker/hermes_worker.py"
     ],
     "workdir": "state/workdir",
     "hermesHome": "",

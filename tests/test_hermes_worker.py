@@ -1,7 +1,8 @@
-"""Behaviour contracts for apps/hermes-bridge/worker/hermes_worker.py.
+"""Behaviour contracts for worker/hermes_worker.py.
 
-The stdout-guard and not-configured tests run the real worker (and real Hermes imports) in a
-subprocess against a temp HERMES_HOME; the Conversation tests drive a scripted stand-in agent.
+The stdout-guard, not-configured and model-routing tests run the real worker (and real Hermes
+imports from HERMES_AGENT_DIR) in a subprocess against a temp HERMES_HOME; the Conversation tests
+drive a scripted stand-in agent.
 """
 
 import importlib.util
@@ -13,8 +14,10 @@ import textwrap
 import threading
 from pathlib import Path
 
-REPO = Path(__file__).resolve().parents[3]
-WORKER = REPO / "apps" / "hermes-bridge" / "worker" / "hermes_worker.py"
+from conftest import HERMES_AGENT_DIR
+
+ROOT = Path(__file__).resolve().parents[1]
+WORKER = ROOT / "worker" / "hermes_worker.py"
 
 
 def _load_worker():
@@ -25,7 +28,7 @@ def _load_worker():
 
 
 def _env(tmp_path):
-    env = dict(os.environ, PYTHONPATH=str(REPO), HERMES_HOME=str(tmp_path / "home"))
+    env = dict(os.environ, PYTHONPATH=str(HERMES_AGENT_DIR), HERMES_HOME=str(tmp_path / "home"))
     (tmp_path / "home").mkdir(exist_ok=True)
     return env
 
@@ -65,7 +68,7 @@ def test_worker_sends_the_configured_model_to_the_provider(tmp_path):
     """A real worker against a temp HERMES_HOME whose provider rejects requests lacking the
     configured model id (as Mistral does: "Missing model parameter")."""
     spec = importlib.util.spec_from_file_location(
-        "stub_model_server", REPO / "apps" / "hermes-bridge" / "testing" / "stub_model_server.py")
+        "stub_model_server", ROOT / "testing" / "stub_model_server.py")
     stub = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(stub)
     server = stub.StubServer(("127.0.0.1", 0), str(tmp_path / "requests.jsonl"))

@@ -7,7 +7,8 @@ set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 app="$(dirname "$here")"
-repo="$(cd "$app/../.." && pwd)"
+hermes="${HERMES_AGENT_DIR:?set HERMES_AGENT_DIR to a hermes-agent checkout}"
+[ -x "$hermes/scripts/run-in-hermes-env" ] || { echo "E2E FAIL: $hermes/scripts/run-in-hermes-env not found" >&2; exit 1; }
 work="$(mktemp -d "${TMPDIR:-/tmp}/hermes-bridge-e2e.XXXXXX")"
 stub_port="${STUB_PORT:-18181}"
 bridge_port="${BRIDGE_PORT:-18765}"
@@ -41,7 +42,7 @@ cat > "$work/bridge.json" <<EOF
   "requestTimeout": "8s",
   "cancelGrace": "3s",
   "worker": {
-    "command": ["${repo}/scripts/run-in-hermes-env", "python3", "${app}/worker/hermes_worker.py"],
+    "command": ["${hermes}/scripts/run-in-hermes-env", "python3", "${app}/worker/hermes_worker.py"],
     "workdir": "workdir",
     "hermesHome": "hermes-home",
     "maxIterations": 4

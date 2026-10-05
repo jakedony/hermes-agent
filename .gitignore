@@ -2,3 +2,4 @@ server/bin/
 state/
 bridge.json
 __pycache__/
+.pytest_cache/
