@@ -284,6 +284,11 @@ func (c *conn) run(sess *session, a *protocol.Ask) {
 	res, fail := c.execute(base, sess, a)
 	duration := time.Since(start).Milliseconds()
 
+	// Drop a reset session while it is still busy: otherwise watchWorker can see it idle and
+	// report a second session_ended for the failure the error event already announces.
+	if fail != nil && fail.reset {
+		c.dropSession(sess)
+	}
 	c.mu.Lock()
 	sess.busy = false
 	sess.lastUsed = time.Now()
@@ -292,9 +297,6 @@ func (c *conn) run(sess *session, a *protocol.Ask) {
 		sess.historyBytes = res.HistoryBytes
 	}
 	c.mu.Unlock()
-	if fail != nil && fail.reset {
-		c.dropSession(sess)
-	}
 
 	if c.ctx.Err() != nil {
 		c.s.log.Info("request_abandoned", "connId", c.id, "requestId", a.RequestID, "sessionId", a.SessionID,
