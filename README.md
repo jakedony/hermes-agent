@@ -36,6 +36,17 @@ They can change between Hermes releases, so `HERMES_REF` pins the commit that CI
 When you update Hermes on the VM, run the worker tests and the stub end-to-end check against the
 new checkout before you restart the bridge, then bump `HERMES_REF`.
 
+CI (`.github/workflows/ci.yml`) runs the Go tests with `-race`, cross-builds
+`bridge-client.exe`, and runs the worker tests and the stub end-to-end check against
+`NousResearch/hermes-agent` at `HERMES_REF`, installed with `setup-hermes.sh --runtime-only` the
+way a user installs it.
+
+`worker.hermesHome` (and the stub check's throwaway home) work because Hermes lets a separate
+home borrow the dependency environment of the root that installed the checkout. Hermes looks for
+that root only in the checkout's parent directory and in the default `~/.hermes`. A standard
+install satisfies this. A checkout installed under some other custom `HERMES_HOME` makes the
+worker fail at start with `WORKER_START_FAILED` whenever `hermesHome` names a different home.
+
 ## Status
 
 | check | result |

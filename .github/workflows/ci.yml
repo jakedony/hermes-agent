@@ -1,0 +1,70 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  go:
+    name: Go tests and Windows client build
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: server/go.mod
+          cache-dependency-path: server/go.sum
+      - name: gofmt, vet and race tests (mocked worker)
+        working-directory: server
+        run: |
+          unformatted="$(gofmt -l .)"
+          [ -z "$unformatted" ] || { echo "gofmt needed: $unformatted"; exit 1; }
+          go vet ./...
+          go test -race -count=1 ./...
+      - name: Cross-build bridge-client.exe
+        working-directory: server
+        run: GOOS=windows GOARCH=amd64 go build -o bin/bridge-client.exe ./cmd/bridge-client
+
+  hermes:
+    name: Worker tests and stub e2e against the pinned Hermes
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      HERMES_AGENT_DIR: ${{ github.workspace }}/hermes-agent
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Read HERMES_REF
+        id: ref
+        run: echo "sha=$(tr -d '[:space:]' < HERMES_REF)" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: NousResearch/hermes-agent
+          ref: ${{ steps.ref.outputs.sha }}
+          path: hermes-agent
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: server/go.mod
+          cache-dependency-path: server/go.sum
+      # Installed the way a user installs it, owned by the default ~/.hermes. The worker runs
+      # with its own --hermes-home, and Hermes only lends a checkout's dependency environment
+      # to such a borrowing home from the checkout's parent or the default root.
+      - name: Install the pinned Hermes runtime
+        run: bash "$HERMES_AGENT_DIR/setup-hermes.sh" --runtime-only
+      - name: Build a Hermes test interpreter
+        working-directory: hermes-agent
+        run: |
+          ~/.hermes/tools/python-*/bin/python3 -m pm.build_env \
+            --source . --out "$RUNNER_TEMP/hermes-test-venv" --group dev --group test
+      - name: Worker tests
+        run: '"$RUNNER_TEMP/hermes-test-venv/bin/python" -m pytest -q tests'
+      - name: Warm the runtime environment (the first worker start would otherwise pay the sync)
+        run: '"$HERMES_AGENT_DIR/scripts/run-in-hermes-env" python3 -c "import run_agent"'
+      - name: Full stack with a stub model
+        run: testing/run_stub_e2e.sh
